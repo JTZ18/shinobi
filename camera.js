@@ -83,6 +83,6 @@ loadLib('ffmpeg')(s,config,function(){
     loadLib('cloudUploaders')(s,config,lang)
     //notifiers : discord..
     loadLib('notification')(s,config,lang)
-    //on-start actions
+    //on-start actions, daemon(s) starter
     loadLib('startup')(s,config,lang)
 })
