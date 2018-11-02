@@ -23,6 +23,7 @@ if(!config.port){config.port=8080}
 if(!config.hostPort){config.hostPort=8082}
 if(config.systemLog===undefined){config.systemLog=true}
 if(config.cascadesDir===undefined){config.cascadesDir=__dirname+'/cascades/'}
+if(config.connectionType === undefined)config.connectionType = 'websocket'
 var detector = new yolo(__dirname + "/models", "cfg/coco.data", "cfg/yolov3.cfg", "yolov3.weights");
 s={
     group:{},
@@ -62,64 +63,70 @@ s.gid=function(x){
         t += p.charAt(Math.floor(Math.random() * p.length));
     return t;
 };
-s.detectObject=function(buffer,d,tx){
-  d.tmpFile=s.gid(5)+'.jpg'
-  d.tmpFile2=s.gid(5)+'.jpg'
-  if(!fs.existsSync(s.dir.streams)){
-      fs.mkdirSync(s.dir.streams);
-  }
-  d.dir=s.dir.streams+d.ke+'/'
-  if(!fs.existsSync(d.dir)){
-      fs.mkdirSync(d.dir);
-  }
-  d.dir=s.dir.streams+d.ke+'/'+d.id+'/'
-  if(!fs.existsSync(d.dir)){
-      fs.mkdirSync(d.dir);
-  }
-  fs.writeFile(d.dir+d.tmpFile,buffer,function(err){
-      if(err) return s.systemLog(err);
-      try{
-          detector.detect(d.dir+d.tmpFile)
-               .then(detections => {
-                   matrices = []
-                   detections.forEach(function(v){
-                       matrices.push({
-                         x:v.box.x,
-                         y:v.box.y,
-                         width:v.box.w,
-                         height:v.box.h,
-                         tag:v.className,
-                         confidence:v.probability,
-                       })
-                   })
-                   if(matrices.length > 0){
-                       tx({
-                           f:'trigger',
-                           id:d.id,
-                           ke:d.ke,
-                           details:{
-                               plug:config.plug,
-                               name:'yolo',
-                               reason:'object',
-                               matrices:matrices,
-                               imgHeight:parseFloat(d.mon.detector_scale_y),
-                               imgWidth:parseFloat(d.mon.detector_scale_x)
-                           }
-                       })
-                   }
-                   fs.unlink(d.dir+d.tmpFile,function(){
+s.detectObject=function(buffer,d,tx,frameLocation){
+    var detectStuff = function(frame,callback){
+        detector.detect(frame)
+             .then(detections => {
+                 matrices = []
+                 detections.forEach(function(v){
+                     matrices.push({
+                       x:v.box.x,
+                       y:v.box.y,
+                       width:v.box.w,
+                       height:v.box.h,
+                       tag:v.className,
+                       confidence:v.probability,
+                     })
+                 })
+                 if(matrices.length > 0){
+                     tx({
+                         f:'trigger',
+                         id:d.id,
+                         ke:d.ke,
+                         details:{
+                             plug:config.plug,
+                             name:'yolo',
+                             reason:'object',
+                             matrices:matrices,
+                             imgHeight:parseFloat(d.mon.detector_scale_y),
+                             imgWidth:parseFloat(d.mon.detector_scale_x)
+                         }
+                     })
+                 }
+                 fs.unlink(frame,function(){
 
-                   })
-               })
-               .catch(error => {
-                   console.log(error)
-
-                 // here you can handle the errors. Ex: Out of memory
+                 })
              })
-      }catch(error){
-          console.error('Catch: ' + error);
-      }
-  })
+             .catch(error => {
+                 console.log(error)
+
+               // here you can handle the errors. Ex: Out of memory
+           })
+    }
+    if(frameLocation){
+        detectStuff(frameLocation)
+    }else{
+        d.tmpFile=s.gid(5)+'.jpg'
+        if(!fs.existsSync(s.dir.streams)){
+            fs.mkdirSync(s.dir.streams);
+        }
+        d.dir=s.dir.streams+d.ke+'/'
+        if(!fs.existsSync(d.dir)){
+            fs.mkdirSync(d.dir);
+        }
+        d.dir=s.dir.streams+d.ke+'/'+d.id+'/'
+        if(!fs.existsSync(d.dir)){
+            fs.mkdirSync(d.dir);
+        }
+        fs.writeFile(d.dir+d.tmpFile,buffer,function(err){
+            if(err) return s.systemLog(err);
+            try{
+                detectStuff(d.dir+d.tmpFile)
+            }catch(error){
+                console.error('Catch: ' + error);
+            }
+        })
+    }
 }
 s.systemLog=function(q,w,e){
     if(!w){w=''}
@@ -155,12 +162,7 @@ s.MainEventController=function(d,cn,tx){
         break;
         case'init_monitor':
             if(s.group[d.ke]&&s.group[d.ke][d.id]){
-                s.group[d.ke][d.id].canvas={}
-                s.group[d.ke][d.id].canvasContext={}
-                s.group[d.ke][d.id].blendRegion={}
-                s.group[d.ke][d.id].blendRegionContext={}
-                s.group[d.ke][d.id].lastRegionImageData={}
-                s.group[d.ke][d.id].numberOfTriggers=0
+                s.group[d.ke][d.id].numberOfTriggers = 0
                 delete(s.group[d.ke][d.id].cords)
                 delete(s.group[d.ke][d.id].buffer)
             }
@@ -169,19 +171,22 @@ s.MainEventController=function(d,cn,tx){
 //            console.log('init_aws')
             s.group[d.ke][d.id].aws={links:[],complete:0,total:d.total,videos:[],tx:tx}
         break;
+        case'frameFromRam':
+            if(!s.group[d.ke]){
+                s.group[d.ke]={}
+            }
+            if(!s.group[d.ke][d.id]){
+                s.group[d.ke][d.id]={}
+            }
+            s.detectObject(buffer,d,tx,d.frameLocation)
+        break;
         case'frame':
             try{
                 if(!s.group[d.ke]){
                     s.group[d.ke]={}
                 }
                 if(!s.group[d.ke][d.id]){
-                    s.group[d.ke][d.id]={
-                        canvas:{},
-                        canvasContext:{},
-                        lastRegionImageData:{},
-                        blendRegion:{},
-                        blendRegionContext:{},
-                    }
+                    s.group[d.ke][d.id]={}
                 }
                 if(!s.group[d.ke][d.id].buffer){
                   s.group[d.ke][d.id].buffer=[d.frame];
@@ -232,7 +237,7 @@ if(config.mode==='host'){
     var io = require('socket.io-client')('ws://'+config.host+':'+config.port);//connect to master
     s.cx=function(x){x.pluginKey=config.key;x.plug=config.plug;return io.emit('ocv',x)}
     io.on('connect',function(d){
-        s.cx({f:'init',plug:config.plug,notice:config.notice,type:config.type});
+        s.cx({f:'init',plug:config.plug,notice:config.notice,type:config.type,connectionType:config.connectionType});
     })
     io.on('disconnect',function(d){
         io.connect();
